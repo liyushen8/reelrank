@@ -1,19 +1,64 @@
-# ReelRank
+# TripRank | 旅游推荐与酒店搜索排序
 
-用 MovieLens 做的电影搜索和推荐。搜索用了 BM25 和字符三元组，对拼错的片名也能召回。推荐侧融合 ItemCF、类型偏好和热门候选。
+## Expedia 目的地推荐实验
 
-## 跑一下
+使用 [Expedia 公开衍生数据](https://huggingface.co/datasets/anhvanhyx9/expedia-train-val-test) 的 train.csv 前 25,000 行。将文件放在 data/train.csv，装好下方依赖后执行 `python travel.py data/train.csv`。只需前 25,000 条完整记录和表头。结果见 [实验记录](benchmarks/travel.json)。
 
-下载 [MovieLens Latest Small](https://grouplens.org/datasets/movielens/latest/)，解压到 `data/ml-latest-small/`。Python 3.10+，无需装依赖。
+预测一次交互对应的 item_id（样本中有 100 类）。数据没有酒店名称、同屏曝光或预订标签，因此指标只衡量类别排序。样本覆盖 2013 年 1 月的一小段时间，不代表当前携程流量。
 
-```bash
-python -m reelrank --data data/ml-latest-small search "interstelalr"
-python -m reelrank --data data/ml-latest-small recommend 1
-python -m reelrank --data data/ml-latest-small evaluate
-```
+| 方法 | NDCG@10 | Hit@10 |
+|---|---:|---:|
+| 全局热门 | 0.1147 | 23.44% |
+| 目的地热门 | 0.3407 | 56.23% |
+| 线性成对排序 | 0.3433 | 57.24% |
+| LightGBM LambdaRank | **0.3492** | **57.93%** |
 
-## 离线结果
+按时间排序，前 40% 做历史，40–60% 和 60–70% 两窗训练，70–80% 验证，最后 20% 测试。只评估首次出现的用户、目的地、类别组合，排除 719 条重复事件。训练、验证、测试分别为 7117、2403、4761 组。
 
-拼写错误查询的 NDCG@10 从 **0.719** 到 **0.945**。推荐按时间切分，在 29 名有历史的测试用户上，NDCG@10 从 **0.135** 到 **0.155**。截断查询的表现略降。查询由电影标题构造，结果来自本地离线实验。
+每窗只统计窗口之前的交互。按目的地频次召回 20 类，同分用全局频次排序，未见目的地回退到全局热门。Recall@20 为 69.44%。在相同候选上比较两种学习排序模型，使用全局、目的地、同行类型、套餐、目的地与同行类型组合、用户所在国家六种条件下的历史类别占比。未命中候选的事件评测记零，不强塞正例。未观察类别作为弱负例。
 
-[完整评测](benchmarks/movielens-small.json)
+三个任务各自训练模型。LambdaRank 按请求分组，最多 200 轮，验证集 NDCG@10 连续 20 轮未改善即早停。旅游任务选择第 26 轮。主要提升来自目的地召回，LambdaRank 相对目的地热门再提高约 1.70 个百分点的 Hit@10。不能据此推断线上预订率变化。
+
+## 酒店曝光回放和电影推荐
+
+
+同一套成对排序器在两种候选集上运行。酒店任务重排已曝光的酒店，MovieLens 任务从历史行为生成候选。两者独立训练，不共享权重。旧版搜索、推荐与服务入口见 [ReelRank.md](ReelRank.md)。
+
+## 复现
+
+在项目根目录使用 Python 3.12 执行。Windows 可将 python 替换为 py。
+
+    python -m pip install -r requirements.txt
+    python demo.py
+    python hotel.py synthetic.csv
+    python ranker.py
+    python -m unittest discover -s tests
+
+本地副本已有 MovieLens。发布仓库时保留 .gitignore，勿提交原始数据。重新下载方式见 ReelRank.md。结果快照见 benchmarks/rolling.json 和 benchmarks/synthetic.json。
+
+## 酒店排序
+
+demo.py 固定种子生成 300 组、7200 条模拟曝光。模拟结果只能验证程序。真实数据入口为 [Expedia Personalized Sort](https://www.kaggle.com/c/expedia-personalized-sort)。按该平台规则获取训练 CSV 后运行
+
+    python hotel.py data/hotel_train.csv --limit 10000
+
+输入按 srch_id 连续分组，date_time 为统一格式的 ISO 日期时间。默认读取前一万组，不能截断组内行。要求 prop_id、click_bool、booking_bool，其他列见 demo.py 表头。未在完整外部文件上验证。大文件先取样，当前实现将选中组放入内存。按时间切分 70/15/15，同一时刻归到同一侧，无正反馈请求单独计数并排除。
+
+* 特征包含相对本页中位价、用户历史房价匹配、评分缺失、位置、促销、星级、亲子与星级交叉、连住与相对价格交叉。价格应使用同一币种和计价口径。
+* 基线按评分、位置和相对价格打分。训练仅在同一请求内构造偏好对。预订、点击、未点击等级为 5、1、0，按增益差采样，每组抽 32 对。线性模型最小化 log(1+exp(-w·(x优-x劣))) 加 L2 正则，验证集按 NDCG@10 选正则系数。
+* 重排每重复一次星级，候选在原始排名基础上罚两位。不同星级数仅是多样性代理指标。输出包含 LambdaRank 重排后最后一个测试请求的酒店 ID 列表。
+* position、成交额、点击和预订均不参与特征。历史展示位置仍会影响点击。后续可按 random_bool 分层验证。日志仅覆盖历史展示集合，不能估计全库召回率或线上转化提升。
+
+## MovieLens 实验与面试要点
+
+100,836 条评分按全局时间排序。前 30% 作为初始历史，之后每 10% 为一个窗口。每次仅用窗口前的数据重建 ItemCF、类型偏好和热门榜。前四窗训练，第五窗选参，最后两窗测试。统计单位是有历史且当窗有 4 星以上（含）评分的用户窗口，同一用户可能重复。候选固定为原版加权 RRF 前 100，三路倒数排名作为学习特征。未观察项当弱负例，漏召回的正例仍计入理想 DCG。电影类别取数据中首个类型。
+
+| 同一批 46 个测试用户窗口 | NDCG@10 | Hit@10 | 前十平均类别数 |
+|---|---:|---:|---:|
+| 固定融合 | 0.1270 | 54.35% | 4.63 |
+| 成对排序 | 0.1336 | 52.17% | 4.50 |
+| 加多样性重排 | 0.1322 | 50.00% | 5.13 |
+| LambdaRank | 0.1369 | 52.17% | 4.24 |
+| LambdaRank + 重排 | 0.1379 | 52.17% | 4.76 |
+
+电影任务早停选中第 1 轮，验证集仅 15 组。Hit@10 在酒店任务中表示命中该组最高反馈等级。电影 Recall@100 为 23.03%，说明大部分目标在精排前就已遗漏。优先检查新物品占比、各路独占命中和候选规模，再考虑更重的模型。样本量小，不能推断稳定提升。旧版使用不同切分，分数不可直接比较。
