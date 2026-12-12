@@ -8,7 +8,7 @@ import numpy as np
 from ranker import experiment, evaluate
 
 
-def replay(path, limit=25000):
+def prepare(path, limit=25000, observer=None):
     with open(path, encoding="utf-8-sig", newline="") as f:
         rows = sorted(islice(csv.DictReader(f), limit), key=lambda r: r["timestamp"])
     if len(rows) < limit:
@@ -45,7 +45,15 @@ def replay(path, limit=25000):
             if start == cuts[-1]:
                 labels = np.array([int(i == r["item_id"]) for i in global_rank][:20])
                 global_test.append((None, labels, np.ones(1), list(global_rank)[:20]))
-            groups[max(0, cuts.index(start)-1)].append((np.array(features).T, y, np.ones(1), ids))
+            split = max(0, cuts.index(start)-1)
+            groups[split].append((np.array(features).T, y, np.ones(1), ids))
+            if observer is not None:
+                observer(split, r, ids)
+    return groups, global_test, cuts, dropped
+
+
+def replay(path, limit=25000):
+    groups, global_test, cuts, dropped = prepare(path, limit)
     result, _ = experiment(*groups)
     test = groups[-1]
     for name in ("diversified", "lambdarank_diversified"):
@@ -53,7 +61,7 @@ def replay(path, limit=25000):
     result["global_popularity"] = evaluate(global_test)
     for name in ("global_popularity", "baseline", "learned", "lambdarank"):
         del result[name]["distinct_groups10"]
-    result.update(events=len(rows), cutoffs=cuts, excluded_repeat=dropped,
+    result.update(events=limit, cutoffs=cuts, excluded_repeat=dropped,
                   features=["global", "destination", "party", "package", "destination_party", "country"],
                   recall20=float(np.mean([y.sum() for _, y, *_ in test])))
     return result
