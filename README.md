@@ -1,5 +1,7 @@
 # TripRank | 旅游推荐与酒店搜索排序
 
+[广告排序与图文实验](ad_rank/README.md) · 20 万条 Criteo 曝光上的 DeepFM、DIN、ESMM、PLE 对照及独立 TinyCLIP 模拟实验。
+
 ## Expedia 目的地推荐实验
 
 使用 [Expedia 公开衍生数据](https://huggingface.co/datasets/anhvanhyx9/expedia-train-val-test) 的 train.csv 前 25,000 行。将文件放在 data/train.csv，装好下方依赖后执行 `python travel.py data/train.csv`。只需前 25,000 条完整记录和表头。结果见 [实验记录](benchmarks/travel.json)。

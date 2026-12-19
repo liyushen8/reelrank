@@ -1,0 +1,7 @@
+__pycache__/
+*.tsv
+*.tmp
+*.parquet
+*.pt
+.venv/
+.ruff_cache/
