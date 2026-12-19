@@ -1,0 +1,4 @@
+-r requirements.txt
+transformers==4.48.3
+Pillow>=10
+pyarrow>=15
